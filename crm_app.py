@@ -1045,16 +1045,29 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
         if st.button("Visszajelzés Mentése", type="primary") and selected_lead_id:
             conn = get_db_connection()
             cursor = conn.cursor()
-            cursor.execute(
-                "UPDATE leads SET status = %s, notes = %s WHERE id = %s",
-                (new_status, new_note, selected_lead_id),
-            )
+            if new_note.strip():
+                cursor.execute(
+                    """
+                    UPDATE leads 
+                    SET status = %s, 
+                        notes = CASE 
+                            WHEN COALESCE(notes, '') = '' THEN %s 
+                            ELSE %s || ' || ' || notes 
+                        END 
+                    WHERE id = %s
+                    """,
+                    (new_status, new_note.strip(), new_note.strip(), selected_lead_id),
+                )
+            else:
+                cursor.execute(
+                    "UPDATE leads SET status = %s WHERE id = %s",
+                    (new_status, selected_lead_id),
+                )
             conn.commit()
             conn.close()
             st.cache_data.clear()
             st.success("Státusz és visszajelzés sikeresen elmentve!")
             st.rerun()
-
     else:
         st.info("Jelenleg nincs megjeleníthető lead ebben a nézetben.")
 
