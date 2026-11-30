@@ -168,11 +168,6 @@ def init_db():
             notes TEXT
         )
     """)
-    
-    # EZZEL A KIKOMMENTELÉSSEL MEGSZŰNIK A ZÁROLÁS ÉS A FAGYÁS:
-    # cursor.execute(
-    #     "ALTER TABLE leads ADD COLUMN IF NOT EXISTS assigned_at TIMESTAMP;"
-    # )
 
     cursor.execute(
         "SELECT COUNT(*) AS cnt FROM users WHERE username = %s", ("admin",)
@@ -190,7 +185,7 @@ def init_db():
 init_db()
 
 # ==========================================
-# 2. HIVATALOS ADATFORRÁSOK 
+# 2. HIVATALOS ADATFORRÁSOK
 # ==========================================
 SHEET_SOURCES = [
     {
@@ -256,14 +251,12 @@ def sync_google_sheets_to_crm():
 
                     headers = [str(h).strip().lower() for h in all_rows[0]]
 
-                    # Keressük a 'Feldolgozva' oszlopot
                     feldolgozva_col_idx = None
                     for idx, h in enumerate(headers):
                         if h == "feldolgozva" or h == "crm_statusz":
                             feldolgozva_col_idx = idx + 1
                             break
 
-                    # HA NEM LÉTEZIK 'FELDOLGOZVA' OSZLOP, AUTOMATIKUSAN LÉTREHOZZUK A TÁBLÁZAT VÉGÉN!
                     if feldolgozva_col_idx is None:
                         feldolgozva_col_idx = len(headers) + 1
                         try:
@@ -282,7 +275,6 @@ def sync_google_sheets_to_crm():
                             )
                             r[h] = val
 
-                        # Feltétel ellenőrzése (pl. Konzultáció_Kér == 'igen')
                         cond_col = src.get("condition_col", "")
                         cond_val = src.get("condition_val", "")
                         if cond_col:
@@ -319,8 +311,13 @@ def sync_google_sheets_to_crm():
                             elif k == "feldolgozva" or k == "crm_statusz":
                                 feldolgozva = v.upper()
 
-                        # Ha már fel van dolgozva a Sheetben, átugorjuk
-                        if feldolgozva in ["CRM_OK", "CRM_DUPLICATE_30D", "OK", "IGEN", "FELDOLGOZVA"]:
+                        if feldolgozva in [
+                            "CRM_OK",
+                            "CRM_DUPLICATE_30D",
+                            "OK",
+                            "IGEN",
+                            "FELDOLGOZVA",
+                        ]:
                             continue
 
                         if not email and not nev and not phone:
@@ -350,7 +347,6 @@ def sync_google_sheets_to_crm():
                             else "Beérkezett kitöltés"
                         )
 
-                        # Adatbázis ellenőrzés (30 napos duplikáció szűrés aktív leadre)
                         cursor.execute(
                             f"""
                             SELECT id FROM leads 
@@ -389,7 +385,9 @@ def sync_google_sheets_to_crm():
                         else:
                             if feldolgozva_col_idx:
                                 try:
-                                    sheet.update_cell(i, feldolgozva_col_idx, "CRM_DUPLICATE_30D")
+                                    sheet.update_cell(
+                                        i, feldolgozva_col_idx, "CRM_DUPLICATE_30D"
+                                    )
                                     time.sleep(0.3)
                                 except Exception:
                                     pass
@@ -487,7 +485,7 @@ def get_elutasito_email(nev):
         </div>
         <p>Kedves {nev}!</p>
         <p>Köszönjük, hogy időt szánt a kérdőívünk kitöltésére és érdeklődött a győri Alfa VIG karrierlehetőségei iránt.</p>
-        <p>Sajnálattal tájékoztatjuk, hogy a jelenlegi nyitott pozícióinkhoz elengedhetetlen a vállalkozói jogviszony keretében történő együttműködés. Mivel Ön jelzése alapján kizárólag főállású/alkalmazotti jogviszonyban gondolkodik, így jelenleg nem tudjuk tovabléptetni a kiválasztási folyamatban.</p>
+        <p>Sajnálattal tájékoztatjuk, hogy a jelenlegi nyitott pozícióinkhoz elengedhetetlen a vállalkozói jogviszony keretében történő együttműködés. Mivel Ön jelzése alapján kizárólag főállású/alkalmazotti jogviszonyban gondolkodik, így jelenleg nem tudjuk továbbléptetni a kiválasztási folyamatban.</p>
         <p>Sok sikert kívánunk a további álláskereséséhez!</p>
         
         <table style="margin-top: 40px; border-collapse: collapse;">
@@ -531,106 +529,160 @@ def process_form_evaluations():
         st.error(f"Hiba a Google Sheet megnyitásakor: {e}")
         return
 
-    records = sheet.get_all_records()
-    headers = sheet.row_values(1)
+    all_values = sheet.get_all_values()
+    if len(all_values) < 2:
+        st.info("A táblázat még üres, nincs feldolgozható sor.")
+        return
 
-    statusz_col_idx = (
-        headers.index("Kiértékelés_Státusz") + 1
-        if "Kiértékelés_Státusz" in headers
-        else None
-    )
+    headers = [str(h).strip() for h in all_values[0]]
+
+    # Automatikusan létrehozzuk a 'Kiértékelés_Státusz' oszlopot a táblázat végén, ha még nem létezik
+    if "Kiértékelés_Státusz" in headers:
+        statusz_col_idx = headers.index("Kiértékelés_Státusz") + 1
+    else:
+        statusz_col_idx = len(headers) + 1
+        try:
+            sheet.update_cell(1, statusz_col_idx, "Kiértékelés_Státusz")
+            headers.append("Kiértékelés_Státusz")
+            time.sleep(0.5)
+        except Exception as e:
+            st.error(f"Nem sikerült létrehozni a Kiértékelés_Státusz oszlopot: {e}")
+            return
+
     feldolgozott_count = 0
 
     with st.spinner("Form válaszok beolvasása és kiértékelése folyamatban..."):
-        for i, row in enumerate(records, start=2):
-            kiertekeles = str(row.get("Kiértékelés_Státusz", "")).strip()
+        for i, row_vals in enumerate(all_values[1:], start=2):
+            row = {}
+            for idx, h in enumerate(headers):
+                row[h] = str(row_vals[idx]).strip() if idx < len(row_vals) else ""
 
-            if kiertekeles in ["", "Új", "Feldolgozatlan"]:
-                email = str(
-                    row.get("Email", row.get("E-mail cím", ""))
-                ).strip()
-                nev = str(row.get("Név", "")).strip()
+            kiertekeles = row.get("Kiértékelés_Státusz", "").strip()
 
-                timestamp = str(
-                    row.get("Időbélyeg", row.get("Timestamp", ""))
-                ).strip()
-                raw_vallalkozo = row.get(
-                    "Nyitott vállalkozói jogviszonyra?",
-                    row.get("Vállalkozói szándék", ""),
-                )
-                vallalkozo_valasz = str(raw_vallalkozo).strip().lower()
+            # Csak azokat dolgozzuk fel, ahol még nincs kiértékelési státusz
+            if kiertekeles not in ["", "Új", "Feldolgozatlan"]:
+                continue
 
-                if not timestamp or not vallalkozo_valasz:
+            timestamp = ""
+            nev = ""
+            email = ""
+            phone = ""
+            vallalkozo_valasz = ""
+            megjegyzes_reszek = []
+
+            for col_name, col_val in row.items():
+                col_lower = col_name.lower()
+                if not col_val:
                     continue
 
-                is_rejected = False
-                kizaro_kulcsszavak = [
-                    "nem",
-                    "főállás",
-                    "kizárólag",
-                    "alkalmazott",
-                    "nem szeretnék",
-                ]
-
-                if any(
-                    kulcsszo in vallalkozo_valasz
-                    for kulcsszo in kizaro_kulcsszavak
+                if "időbélyeg" in col_lower or "timestamp" in col_lower:
+                    timestamp = col_val
+                elif col_lower == "név":
+                    nev = col_val
+                elif "e-mail" in col_lower or "email" in col_lower:
+                    email = col_val
+                elif "telefon" in col_lower:
+                    phone = col_val
+                elif (
+                    "vállalkozói jogviszony" in col_lower
+                    or "vállalkozói szándék" in col_lower
                 ):
-                    is_rejected = True
+                    vallalkozo_valasz = col_val.lower()
+                elif col_name != "Kiértékelés_Státusz":
+                    megjegyzes_reszek.append(f"{col_name}: {col_val}")
 
-                if is_rejected:
-                    subject = "Tájékoztatás jelentkezésről – Alfa VIG (Győr)"
-                    html_body = get_elutasito_email(nev)
-                    uj_statusz = "Elutasítva (Kizárólag főállás)"
-                    st.warning(
-                        f"⛔ **Elutasítva:** {nev} ({email}) — Válasz:"
-                        f" '{vallalkozo_valasz}'"
-                    )
-                else:
-                    subject = (
-                        "Jelentkezés elfogadva – Interjú egyeztetés – Alfa"
-                        " VIG (Győr)"
-                    )
-                    html_body = get_elfogado_email(nev)
-                    uj_statusz = "Elfogadva"
-                    st.success(f"✅ **Elfogadva:** {nev} ({email})")
+            if not timestamp or not email or not vallalkozo_valasz:
+                continue
+
+            kizaro_kulcsszavak = [
+                "nem",
+                "kizárólag alkalmazotti",
+                "nem szeretnék",
+            ]
+            is_rejected = any(
+                kulcsszo in vallalkozo_valasz
+                for kulcsszo in kizaro_kulcsszavak
+            )
+
+            if is_rejected:
+                subject = "Tájékoztatás jelentkezésről – Alfa VIG (Győr)"
+                html_body = get_elutasito_email(nev)
+                uj_sheet_statusz = "Elutasítva (Kizárólag alkalmazotti)"
+                uj_crm_statusz = "Nem érdekli / Elutasítva"
+                st.warning(
+                    f"⛔ **Elutasítva:** {nev} ({email}) — Válasz: '{vallalkozo_valasz}'"
+                )
+            else:
+                subject = (
+                    "Jelentkezés elfogadva – Interjú egyeztetés – Alfa VIG (Győr)"
+                )
+                html_body = get_elfogado_email(nev)
+                uj_sheet_statusz = "Elfogadva"
+                uj_crm_statusz = "Új"
+                st.success(f"✅ **Elfogadva:** {nev} ({email})")
+
+            try:
+                send_email_smtp(email, subject, html_body)
+                sheet.update_cell(i, statusz_col_idx, uj_sheet_statusz)
+
+                conn = get_db_connection()
+                cursor = conn.cursor()
+                auto_notes = (
+                    " | ".join(megjegyzes_reszek)
+                    if megjegyzes_reszek
+                    else "Toborzási kérdőív kitöltés"
+                )
 
                 try:
-                    send_email_smtp(email, subject, html_body)
-                    if statusz_col_idx:
-                        sheet.update_cell(i, statusz_col_idx, uj_statusz)
+                    cursor.execute(
+                        "SELECT id FROM leads WHERE email = %s AND source = %s",
+                        (email, "Toborzási Kérdőív"),
+                    )
+                    existing_lead = cursor.fetchone()
 
-                    conn = get_db_connection()
-                    cursor = conn.cursor()
-
-                    try:
+                    if existing_lead:
                         cursor.execute(
-                            "UPDATE leads SET status = %s WHERE email = %s",
-                            (uj_statusz, email)
+                            "UPDATE leads SET status = %s, notes = %s WHERE id = %s",
+                            (uj_crm_statusz, auto_notes, existing_lead["id"]),
                         )
-                        conn.commit()
-                        feldolgozott_count += 1
+                    else:
+                        cursor.execute(
+                            """
+                            INSERT INTO leads (client_name, phone, email, address, contact_person, source, status, notes)
+                            VALUES (%s, %s, %s, '', %s, %s, %s, %s)
+                            """,
+                            (
+                                nev,
+                                phone,
+                                email,
+                                nev,
+                                "Toborzási Kérdőív",
+                                uj_crm_statusz,
+                                auto_notes,
+                            ),
+                        )
 
-                    except Exception as err:
-                        st.error(f"Hiba a státusz frissítésekor ({nev}): {err}")
-
-                    finally:
-                        if 'conn' in locals() and conn:
-                            conn.close()
-
-                    time.sleep(random.randint(5, 10))
+                    conn.commit()
+                    feldolgozott_count += 1
                 except Exception as err:
-                    st.error(f"Hiba a levél küldésekor ({nev}): {err}")
+                    st.error(f"Hiba az adatbázis mentésekor ({nev}): {err}")
+                finally:
+                    if conn:
+                        conn.close()
+
+                time.sleep(random.randint(3, 6))
+            except Exception as err:
+                st.error(f"Hiba a levél küldésekor ({nev}): {err}")
 
     if feldolgozott_count > 0:
         st.cache_data.clear()
         st.balloons()
         st.success(
             f"A kiértékelés lefutott! Összesen {feldolgozott_count} új kitöltő"
-            " kapott visszajelzést."
+            " kapott visszajelzést és bekerült a CRM-be."
         )
     else:
-        st.info("Nem található új, kitöltött kérdőív válasz.")
+        st.info("Nem található új, kiértékelésre váró kérdőív válasz.")
 
 
 # ==========================================
@@ -683,7 +735,6 @@ if current_user["role"] == "Asszisztens":
 else:
     st.sidebar.caption(f"Szerepkör: {current_user['role']}")
 
-# SLA Óraszám állítási lehetőség az oldalsávban
 sla_hours_setting = st.sidebar.selectbox(
     "⏱️ SLA Figyelmeztető keretidő:",
     options=[12, 24, 36, 48],
@@ -790,7 +841,6 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
             df = df[~df["status"].isin(["Sikeres kötés", "Lezárt"])]
 
     if not df.empty:
-        # SLA állapot kiszámítása
         df["SLA Figyelmeztetés"] = df.apply(
             lambda r: calculate_sla_status(r, sla_hours_setting), axis=1
         )
@@ -866,7 +916,6 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
         end_idx = start_idx + page_size
         paged_df = filtered_df.iloc[start_idx:end_idx].copy()
 
-        # Tárcsázható link oszlop generálása
         paged_df["Hívás"] = paged_df["phone"].apply(format_phone_for_dialing)
 
         df_display = paged_df.rename(
@@ -887,27 +936,22 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
                 "notes": "Infó / Munkatárs Megjegyzése",
             }
         )
-        # (Itt ér véget a te rename blokkod)
-        
-        # --- ÚJ RÉSZ: Oszlopok sorrendjének átrendezése ---
-        # 1. Definiáljuk, mi legyen legelöl, kézre eső helyen (mobilon is)
+
         kiemelt_oszlopok = [
-            "ID", 
-            "SLA Státusz", 
-            "Ügyfél / Cégnév", 
+            "ID",
+            "SLA Státusz",
+            "Ügyfél / Cégnév",
             "Kapcsolattartó",
-            "Telefonszám", 
-            "Hívás (Tel)"
+            "Telefonszám",
+            "Hívás (Tel)",
         ]
-        
-        # 2. Összegyűjtjük a maradék oszlopot
-        tobbi_oszlop = [kol for kol in df_display.columns if kol not in kiemelt_oszlopok]
-        
-        # 3. Újrarendezzük a megjelenítendő táblázatot
+
+        tobbi_oszlop = [
+            kol for kol in df_display.columns if kol not in kiemelt_oszlopok
+        ]
+
         df_display = df_display[kiemelt_oszlopok + tobbi_oszlop]
-        
-        # Ezután jöhet a már meglévő st.dataframe(df_display, ...) sorod
-        
+
         all_cols = list(df_display.columns)
         with st.expander("👁️ Megjelenítendő Oszlopok kiválasztása"):
             visible_cols = st.multiselect(
@@ -956,7 +1000,6 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
                 else None
             )
 
-        # Közvetlen tárcsázó gomb és időbélyegző megjelenítése a kijelölt leadnél
         if selected_lead_id:
             sel_lead_row = filtered_df[filtered_df["id"] == selected_lead_id]
             if not sel_lead_row.empty:
@@ -1130,7 +1173,6 @@ elif menu == "Lead Kiosztás & Visszavétel":
 
     conn.close()
 
-    # Memóriából olvasott munkatárs lista a felgyorsításhoz
     all_cached_users = get_cached_users()
     if current_user["role"] in ["Igazgató", "Asszisztens"]:
         staff = [u for u in all_cached_users if u.get("is_active") == 1]
@@ -1203,16 +1245,16 @@ elif menu == "Lead Kiosztás & Visszavétel":
 
             df_bulk = pd.DataFrame([dict(row) for row in filtered_leads])
             df_bulk = df_bulk[
-                ['id', 'client_name', 'email', 'phone', 'source', 'status', 'notes']
+                ["id", "client_name", "email", "phone", "source", "status", "notes"]
             ]
             df_bulk = df_bulk.rename(
                 columns={
-                    'client_name': 'Név / Cégnév',
-                    'email': 'E-mail',
-                    'phone': 'Telefon',
-                    'source': 'Forrás',
-                    'status': 'Státusz',
-                    'notes': 'Infó',
+                    "client_name": "Név / Cégnév",
+                    "email": "E-mail",
+                    "phone": "Telefon",
+                    "source": "Forrás",
+                    "status": "Státusz",
+                    "notes": "Infó",
                 }
             )
 
@@ -1294,7 +1336,7 @@ elif menu == "Lead Kiosztás & Visszavétel":
                             )
                             try:
                                 send_email_smtp(t_email, subject, body)
-                            except Exception as e:
+                            except Exception:
                                 st.warning(
                                     "A leadek kiosztva, de az értesítő e-mailt"
                                     " nem sikerült elküldeni."
@@ -1417,8 +1459,7 @@ elif menu == "Lead Kiosztás & Visszavétel":
 
                         if new_staff_id is not None:
                             cursor.execute(
-                                "SELECT name, username FROM users WHERE id ="
-                                " %s",
+                                "SELECT name, username FROM users WHERE id = %s",
                                 (new_staff_id,),
                             )
                             t_user = cursor.fetchone()
@@ -1438,7 +1479,7 @@ elif menu == "Lead Kiosztás & Visszavétel":
                                         t_user["username"], subject, body
                                     )
                                     sent_emails += 1
-                                except:
+                                except Exception:
                                     pass
 
                     conn.commit()
@@ -1735,7 +1776,7 @@ elif menu == "📥 Toborzási Form Kiértékelés":
     st.title("📋 Toborzási Kérdőív Kiértékelés")
     st.write(
         "Kattints az alábbi gombra a beérkezett Google Form válaszok manuális"
-        " kiértékeléséhez és a visszajelző levelek kiküldéséhez:"
+        " kiértékeléséhez, a visszajelző levelek kiküldéséhez és a CRM-be való rögzítéshez:"
     )
 
     if st.button("📥 Form válaszok kiértékelése", type="primary"):
