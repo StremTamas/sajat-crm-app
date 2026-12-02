@@ -818,6 +818,9 @@ def process_form_evaluations():
 # ==========================================
 # 4. BEJELENTKEZÉS ÉS OLDALSÁV
 # ==========================================
+if "user" not in st.session_state:
+    st.session_state["user"] = None
+
 if not st.session_state["user"]:
     logo_html = ""
     if os.path.exists(CRM_LOGO_PATH):
