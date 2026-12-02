@@ -1,0 +1,15 @@
+name: Keep Streamlit CRM Awake
+
+on:
+  schedule:
+    # Minden 15. percben lefut (0-24 órában)
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Streamlit App
+        run: |
+          curl -I -s -L "https://strem-crm.streamlit.app" || true
