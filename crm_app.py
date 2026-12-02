@@ -594,17 +594,33 @@ def process_form_evaluations():
             if not timestamp or not email or not vallalkozo_valasz:
                 continue
 
+            # 1. Először ellenőrizzük a pozitív / nyitott válaszokat ("nem jelent gondot", "igen", stb.)
+            pozitiv_kulcsszavak = [
+                "nem jelent gondot",
+                "igen",
+                "nyitott vagyok",
+                "vállalkozó",
+                "megoldható",
+            ]
+
+            # 2. Kizáró kulcsszavak (csak akkor utasítjuk el, ha nem volt pozitív egyezés)
             kizaro_kulcsszavak = [
-                "nem",
                 "kizárólag alkalmazotti",
                 "nem szeretnék",
+                "nem vállalom",
+                "elutasítom",
             ]
-            is_rejected = any(
-                kulcsszo in vallalkozo_valasz
-                for kulcsszo in kizaro_kulcsszavak
-            )
 
-            if is_rejected:
+            if any(p in vallalkozo_valasz for p in pozitiv_kulcsszavak):
+                is_rejected = False
+            elif any(k in vallalkozo_valasz for k in kizaro_kulcsszavak):
+                is_rejected = True
+            elif vallalkozo_valasz.strip() in ["nem", "nem."]:
+                # Csak akkor utasítjuk el a puszta "nem" miatt, ha tényleg csak annyit írt, hogy "nem"
+                is_rejected = True
+            else:
+                # Minden más esetben (ha pl. kifejtette) inkább fogadjuk el, hogy ne vesszen el jó jelölt
+                is_rejected = False
                 subject = "Tájékoztatás jelentkezésről – Alfa VIG (Győr)"
                 html_body = get_elutasito_email(nev)
                 uj_sheet_statusz = "Elutasítva (Kizárólag alkalmazotti)"
