@@ -2,6 +2,7 @@ import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 import math
+import os
 import random
 import re
 import smtplib
@@ -83,7 +84,9 @@ SENDER_EMAIL = "arrabonainsurance@gmail.com"
 SENDER_NAME = "Insurance Arrabona"
 SENDER_PASSWORD = "aqzs okrl jewl ypdw"
 
-# --- E-MAIL KÉPEK LINKEI ---
+# --- CRM ÉS E-MAIL KÉPEK LINKEI ---
+CRM_LOGO_PATH = "assets/arrabona_logo.png"  # Ha feltöltöd a GitHub repóba az assets mappába
+CRM_LOGO_URL = ""  # Vagy ide illeszthetsz egy publikus kép URL-t
 LOGO_URL = "https://lh3.googleusercontent.com/d/IDE_JON_A_LOGO_ID"
 PORTRAIT_URL = "https://lh3.googleusercontent.com/d/IDE_JON_AZ_ARCKEP_ID"
 
@@ -122,10 +125,6 @@ GYAKORI_ELIRASOK = {
 
 
 def validate_email_address(raw_email):
-    """
-    Ellenőrzi az e-mail címet formailag, elgépelésekre és DNS MX rekordra.
-    Visszatérési érték: (is_valid: bool, cleaned_email: str, reason: str)
-    """
     if not raw_email:
         return False, "", "Üres e-mail cím"
 
@@ -186,7 +185,6 @@ def validate_email_address(raw_email):
 
 
 def format_phone_for_dialing(phone_raw):
-    """Eltávolítja a szóközöket/kötőjeleket, és átalakítja kattintható tel: formátumra."""
     if not phone_raw:
         return ""
     cleaned = re.sub(r"[^\d+]", "", str(phone_raw))
@@ -196,7 +194,6 @@ def format_phone_for_dialing(phone_raw):
 
 
 def calculate_sla_status(row, sla_hours):
-    """Meghatározza a lead SLA státuszát a megadott órakeret alapján."""
     status = row.get("status")
     assigned_at = row.get("assigned_at")
 
@@ -324,7 +321,6 @@ def get_gspread_client():
 
 
 def sync_google_sheets_to_crm():
-    """Google Sheets válaszok beolvasása, 30 napos szűrés és automatikus sormegjelölés (CRM_OK)."""
     new_leads_count = 0
     try:
         client = get_gspread_client()
@@ -819,6 +815,11 @@ if "user" not in st.session_state:
     st.session_state["user"] = None
 
 if not st.session_state["user"]:
+    if os.path.exists(CRM_LOGO_PATH):
+        st.image(CRM_LOGO_PATH, width=180)
+    elif CRM_LOGO_URL:
+        st.image(CRM_LOGO_URL, width=180)
+
     st.title("💼 Alfa Arrabona CRM – Bejelentkezés")
     col1, col2 = st.columns([1, 2])
     with col1:
@@ -849,6 +850,12 @@ if not st.session_state["user"]:
 
 current_user = st.session_state["user"]
 
+# Oldalsáv logó megjelenítése, ha elérhető
+if os.path.exists(CRM_LOGO_PATH):
+    st.sidebar.image(CRM_LOGO_PATH, use_container_width=True)
+elif CRM_LOGO_URL:
+    st.sidebar.image(CRM_LOGO_URL, use_container_width=True)
+
 st.sidebar.title(f"👤 {current_user['name']}")
 
 active_role_view = current_user["role"]
@@ -862,35 +869,66 @@ if current_user["role"] == "Asszisztens":
 else:
     st.sidebar.caption(f"Szerepkör: {current_user['role']}")
 
-sla_hours_setting = st.sidebar.selectbox(
-    "⏱️ SLA Figyelmeztető keretidő:",
-    options=[12, 24, 36, 48],
-    index=1,
-    help="Hány óra után jelölje a rendszer pirossal a feldolgozatlan kiosztott leadeket.",
+# Hatékony jogosultsági szint meghatározása
+is_director_or_assistant = current_user["role"] == "Igazgató" or (
+    current_user["role"] == "Asszisztens"
+    and "Összes lead" in active_role_view
 )
+is_manager = current_user["role"] == "Manager"
 
-if st.sidebar.button("🔄 Élő Google Sheets Szinkronizálás"):
-    count = sync_google_sheets_to_crm()
-    if count > 0:
-        st.sidebar.success(f"{count} új valódi lead beolvasva!")
-    else:
-        st.sidebar.info("Nincs új beolvasható lead.")
+# SLA beállítás: csak Igazgató, Asszisztens (teljes nézetben) és Manager látja
+if is_director_or_assistant or is_manager:
+    sla_hours_setting = st.sidebar.selectbox(
+        "⏱️ SLA Figyelmeztető keretidő:",
+        options=[12, 24, 36, 48],
+        index=1,
+        help="Hány óra után jelölje a rendszer pirossal a feldolgozatlan kiosztott leadeket.",
+    )
+else:
+    sla_hours_setting = 24
+
+# Google Sheets szinkronizáló gomb: csak Igazgató és Asszisztens látja
+if is_director_or_assistant:
+    if st.sidebar.button("🔄 Élő Google Sheets Szinkronizálás"):
+        count = sync_google_sheets_to_crm()
+        if count > 0:
+            st.sidebar.success(f"{count} új valódi lead beolvasva!")
+        else:
+            st.sidebar.info("Nincs új beolvasható lead.")
 
 if st.sidebar.button("🚪 Kijelentkezés"):
     st.session_state["user"] = None
     st.rerun()
 
-menu_options = [
-    "Saját Leadek / Dashboard",
-    "🗄️ Archívum (Lezárt leadek)",
-    "Lead Kiosztás & Visszavétel",
-    "🚀 Kampány E-mailek Kiküldése",
-    "🗑️ Nyers Leadek Törlése",
-    "Új Lead Feltöltés",
-    "📥 Toborzási Form Kiértékelés",
-    "Felhasználók Kezelése (Jogosultságok)",
-    "🔐 Saját Profil & Jelszócsere",
-]
+# Szerepkör-alapú menüpontok összeállítása
+if is_director_or_assistant:
+    menu_options = [
+        "Saját Leadek / Dashboard",
+        "🗄️ Archívum (Lezárt leadek)",
+        "Lead Kiosztás & Visszavétel",
+        "🚀 Kampány E-mailek Kiküldése",
+        "🗑️ Nyers Leadek Törlése",
+        "Új Lead Feltöltés",
+        "📥 Toborzási Form Kiértékelés",
+        "Felhasználók Kezelése (Jogosultságok)",
+        "🔐 Saját Profil & Jelszócsere",
+    ]
+elif is_manager:
+    menu_options = [
+        "Saját Leadek / Dashboard",
+        "🗄️ Archívum (Lezárt leadek)",
+        "Lead Kiosztás & Visszavétel",
+        "Új Lead Feltöltés",
+        "🔐 Saját Profil & Jelszócsere",
+    ]
+else:
+    # Tanácsadó letisztított menüje
+    menu_options = [
+        "Saját Leadek / Dashboard",
+        "🗄️ Archívum (Lezárt leadek)",
+        "Új Lead Feltöltés",
+        "🔐 Saját Profil & Jelszócsere",
+    ]
 
 menu = st.sidebar.radio("Navigáció", menu_options)
 
@@ -908,14 +946,8 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
 
     conn = get_db_connection()
 
-    # SZEREPKÖR-ALAPÚ ÉRTESÍTŐ SÁV (Csak Igazgató/Asszisztens látja a központit, Manager a sajátját, Tanácsadó semmit)
     if not is_archive:
         cursor = conn.cursor()
-        is_director_or_assistant = current_user["role"] == "Igazgató" or (
-            current_user["role"] == "Asszisztens"
-            and "Összes lead" in active_role_view
-        )
-
         if is_director_or_assistant:
             cursor.execute(
                 "SELECT COUNT(*) AS cnt FROM leads WHERE status = 'Új'"
@@ -928,7 +960,7 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
                     " lead várakozik a rendszerben!</div>",
                     unsafe_allow_html=True,
                 )
-        elif current_user["role"] == "Manager":
+        elif is_manager:
             cursor.execute(
                 """
                 SELECT COUNT(*) AS cnt FROM leads 
@@ -946,12 +978,8 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
                     " kiosztásra váró lead található nálad!</div>",
                     unsafe_allow_html=True,
                 )
-        # A Tanácsadó szerepkörre nincs értesítő sáv, így semmilyen központi darabszám nem jelenik meg neki.
 
-    if current_user["role"] == "Igazgató" or (
-        current_user["role"] == "Asszisztens"
-        and "Összes lead" in active_role_view
-    ):
+    if is_director_or_assistant:
         query = """
             SELECT l.id, l.client_name, l.phone, l.email, l.address, l.contact_person, 
                    l.source, l.status, l.created_at, l.assigned_at, l.notes,
@@ -961,7 +989,7 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
             ORDER BY l.id DESC
         """
         params = ()
-    elif current_user["role"] == "Manager":
+    elif is_manager:
         query = """
             SELECT l.id, l.client_name, l.phone, l.email, l.address, l.contact_person, 
                    l.source, l.status, l.created_at, l.assigned_at, l.notes,
@@ -1668,6 +1696,11 @@ elif menu == "Lead Kiosztás & Visszavétel":
 
 elif menu == "🚀 Kampány E-mailek Kiküldése":
     st.title("🚀 Kampány E-mailek Dinamikus Kiküldése")
+
+    if not is_director_or_assistant:
+        st.warning("Nincs jogosultságod ehhez a menüponthoz.")
+        st.stop()
+
     st.write(
         "Válaszd ki a kampányt, írd meg az üzenetet, és küldd ki a Google"
         " Sheetben beállított arculattal és képekkel!"
@@ -1843,7 +1876,7 @@ elif menu == "🚀 Kampány E-mailek Kiküldése":
 elif menu == "🗑️ Nyers Leadek Törlése":
     st.title("🗑️ Nyers/Hibás Leadek Szelektív Törlése")
 
-    if current_user["role"] not in ["Igazgató", "Asszisztens"]:
+    if not is_director_or_assistant:
         st.warning("Nincs jogosultságod ehhez a menüponthoz.")
         st.stop()
 
@@ -1945,12 +1978,22 @@ elif menu == "Új Lead Feltöltés":
                 note_parts.append(manual_note.strip())
             final_note = " | ".join(note_parts)
 
+            # Ha tanácsadó rögzít saját leadet, azonnal hozzárendeljük
+            if not is_director_or_assistant and not is_manager:
+                init_status = "Kiosztva"
+                init_advisor = current_user["id"]
+                init_assigned_at = datetime.datetime.now()
+            else:
+                init_status = "Új"
+                init_advisor = None
+                init_assigned_at = None
+
             conn = get_db_connection()
             cursor = conn.cursor()
             cursor.execute(
                 """
-                INSERT INTO leads (client_name, phone, email, address, source, status, notes)
-                VALUES (%s, %s, %s, %s, %s, 'Új', %s)
+                INSERT INTO leads (client_name, phone, email, address, source, status, assigned_advisor_id, assigned_at, notes)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     client_name,
@@ -1958,6 +2001,9 @@ elif menu == "Új Lead Feltöltés":
                     clean_email,
                     address,
                     source_type,
+                    init_status,
+                    init_advisor,
+                    init_assigned_at,
                     final_note,
                 ),
             )
@@ -1970,6 +2016,11 @@ elif menu == "Új Lead Feltöltés":
 
 elif menu == "📥 Toborzási Form Kiértékelés":
     st.title("📋 Toborzási Kérdőív Kiértékelés")
+
+    if not is_director_or_assistant:
+        st.warning("Nincs jogosultságod ehhez a menüponthoz.")
+        st.stop()
+
     st.write(
         "Kattints az alábbi gombra a beérkezett Google Form válaszok manuális"
         " kiértékeléséhez, a visszajelző levelek kiküldéséhez és a CRM-be való rögzítéshez:"
@@ -1981,7 +2032,7 @@ elif menu == "📥 Toborzási Form Kiértékelés":
 elif menu == "Felhasználók Kezelése (Jogosultságok)":
     st.title("👥 Felhasználók Kezelése & Jogosultságok")
 
-    if current_user["role"] not in ["Igazgató", "Asszisztens"]:
+    if not is_director_or_assistant:
         st.error("Csak az Igazgató és az Asszisztens kezelheti a felhasználókat.")
         st.stop()
 
