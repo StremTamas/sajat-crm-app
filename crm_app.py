@@ -1249,6 +1249,7 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
                 "Új Státusz:",
                 [
                     "Kiosztva",
+                    "Időpont egyeztetve",
                     "Folyamatban",
                     "Sikeres kötés",
                     "Nem érhető el",
@@ -1256,6 +1257,12 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
                     "Lezárt",
                 ],
             )
+            next_contact_info = ""
+            if new_status == "Időpont egyeztetve":
+                next_contact_info = st.text_input(
+                    "📅 Egyeztetett időpont:",
+                    placeholder="pl. 2026.12.08. 10:00",
+                )
 
         with col3:
             new_note = st.text_input("Megjegyzés / Tárgyalási infó:")
@@ -1263,7 +1270,15 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
         if st.button("Visszajelzés Mentése", type="primary") and selected_lead_id:
             conn = get_db_connection()
             cursor = conn.cursor()
+
+            note_items = []
+            if next_contact_info.strip():
+                note_items.append(f"📅 Találkozó: {next_contact_info.strip()}")
             if new_note.strip():
+                note_items.append(new_note.strip())
+            combined_note = " | ".join(note_items)
+
+            if combined_note:
                 cursor.execute(
                     """
                     UPDATE leads 
@@ -1276,8 +1291,8 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
                     """,
                     (
                         new_status,
-                        new_note.strip(),
-                        new_note.strip(),
+                        combined_note,
+                        combined_note,
                         selected_lead_id,
                     ),
                 )
