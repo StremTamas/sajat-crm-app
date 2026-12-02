@@ -681,6 +681,7 @@ def process_form_evaluations():
                     or "vállalkozói szándék" in col_lower
                 ):
                     vallalkozo_valasz = col_val.lower()
+                    megjegyzes_reszek.insert(0, f"{col_name}: {col_val}")
                 elif col_name != "Kiértékelés_Státusz":
                     megjegyzes_reszek.append(f"{col_name}: {col_val}")
 
