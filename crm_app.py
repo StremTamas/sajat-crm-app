@@ -1,11 +1,12 @@
 import datetime
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 import math
 import random
 import re
 import smtplib
+import socket
 import time
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 
 from google.oauth2.service_account import Credentials
 import gspread
@@ -13,6 +14,13 @@ import pandas as pd
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import streamlit as st
+
+try:
+    import dns.resolver
+
+    HAS_DNSPYTHON = True
+except ImportError:
+    HAS_DNSPYTHON = False
 
 # ==========================================
 # 1. OLDAL BEÁLLÍTÁSAI ÉS STÍLUS
@@ -91,6 +99,90 @@ POSSIBLE_FORM_SHEETS = [
     "Form-válaszok 1",
     "Válaszok",
 ]
+
+
+# ==========================================
+# HELPER: E-MAIL CÍM VALIDÁLÁS (SZINTAXIS + ELÍRÁS + DNS/MX)
+# ==========================================
+_DOMAIN_CACHE = {}
+
+GYAKORI_ELIRASOK = {
+    "gmail.hu": "valószínűleg gmail.com",
+    "gmai.com": "valószínűleg gmail.com",
+    "gmal.com": "valószínűleg gmail.com",
+    "gmial.com": "valószínűleg gmail.com",
+    "gmail.co": "valószínűleg gmail.com",
+    "freemail.com": "valószínűleg freemail.hu",
+    "fremail.hu": "valószínűleg freemail.hu",
+    "citromail.com": "valószínűleg citromail.hu",
+    "citromal.hu": "valószínűleg citromail.hu",
+    "t-online.com": "valószínűleg t-online.hu",
+    "indamail.com": "valószínűleg indamail.hu",
+}
+
+
+def validate_email_address(raw_email):
+    """
+    Ellenőrzi az e-mail címet formailag, elgépelésekre és DNS MX rekordra.
+    Visszatérési érték: (is_valid: bool, cleaned_email: str, reason: str)
+    """
+    if not raw_email:
+        return False, "", "Üres e-mail cím"
+
+    email_str = str(raw_email).strip().lower()
+    email_str = re.sub(r"\s+", "", email_str)
+
+    if email_str.count("@") != 1:
+        return False, email_str, "Hiányzó vagy több '@' jel"
+
+    local_part, domain = email_str.split("@", 1)
+
+    if not local_part or not domain or "." not in domain:
+        return False, email_str, "Hiányos felhasználónév vagy domain"
+
+    if (
+        ".." in email_str
+        or local_part.startswith(".")
+        or local_part.endswith(".")
+    ):
+        return False, email_str, "Hibás pontozás a címben"
+
+    if not re.match(r"^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$", email_str):
+        return (
+            False,
+            email_str,
+            "Érvénytelen karakter (pl. ékezet vagy speciális jel)",
+        )
+
+    if domain in GYAKORI_ELIRASOK:
+        return (
+            False,
+            email_str,
+            f"Elgépelt domain ({GYAKORI_ELIRASOK[domain]})",
+        )
+
+    if domain in _DOMAIN_CACHE:
+        mx_ok, mx_reason = _DOMAIN_CACHE[domain]
+        return mx_ok, email_str, mx_reason
+
+    try:
+        if HAS_DNSPYTHON:
+            resolver = dns.resolver.Resolver()
+            resolver.lifetime = 5.0
+            answers = resolver.resolve(domain, "MX")
+            if answers:
+                _DOMAIN_CACHE[domain] = (True, "OK")
+                return True, email_str, "OK"
+            else:
+                _DOMAIN_CACHE[domain] = (False, "Nincs MX levelezőszerver")
+                return False, email_str, "Nincs MX levelezőszerver"
+        else:
+            socket.getaddrinfo(domain, None)
+            _DOMAIN_CACHE[domain] = (True, "OK")
+            return True, email_str, "OK"
+    except Exception:
+        _DOMAIN_CACHE[domain] = (False, "Nem létező domain / nincs MX rekord")
+        return False, email_str, "Nem létező domain / nincs MX rekord"
 
 
 def format_phone_for_dialing(phone_raw):
@@ -536,7 +628,6 @@ def process_form_evaluations():
 
     headers = [str(h).strip() for h in all_values[0]]
 
-    # Automatikusan létrehozzuk a 'Kiértékelés_Státusz' oszlopot a táblázat végén, ha még nem létezik
     if "Kiértékelés_Státusz" in headers:
         statusz_col_idx = headers.index("Kiértékelés_Státusz") + 1
     else:
@@ -559,13 +650,12 @@ def process_form_evaluations():
 
             kiertekeles = row.get("Kiértékelés_Státusz", "").strip()
 
-            # Csak azokat dolgozzuk fel, ahol még nincs kiértékelési státusz
             if kiertekeles not in ["", "Új", "Feldolgozatlan"]:
                 continue
 
             timestamp = ""
             nev = ""
-            email = ""
+            raw_email = ""
             phone = ""
             vallalkozo_valasz = ""
             megjegyzes_reszek = []
@@ -580,7 +670,7 @@ def process_form_evaluations():
                 elif col_lower == "név":
                     nev = col_val
                 elif "e-mail" in col_lower or "email" in col_lower:
-                    email = col_val
+                    raw_email = col_val
                 elif "telefon" in col_lower:
                     phone = col_val
                 elif (
@@ -591,10 +681,19 @@ def process_form_evaluations():
                 elif col_name != "Kiértékelés_Státusz":
                     megjegyzes_reszek.append(f"{col_name}: {col_val}")
 
-            if not timestamp or not email or not vallalkozo_valasz:
+            if not timestamp or not raw_email or not vallalkozo_valasz:
                 continue
 
-            # 1. Először ellenőrizzük a pozitív / nyitott válaszokat ("nem jelent gondot", "igen", stb.)
+            is_valid, email, val_reason = validate_email_address(raw_email)
+            if not is_valid:
+                st.warning(
+                    f"⚠️ **Hibás e-mail cím ({nev} - '{raw_email}'):** {val_reason} — levélküldés kihagyva."
+                )
+                sheet.update_cell(
+                    i, statusz_col_idx, f"Hibás e-mail ({val_reason})"
+                )
+                continue
+
             pozitiv_kulcsszavak = [
                 "nem jelent gondot",
                 "igen",
@@ -603,7 +702,6 @@ def process_form_evaluations():
                 "megoldható",
             ]
 
-            # 2. Kizáró kulcsszavak (csak akkor utasítjuk el, ha nem volt pozitív egyezés)
             kizaro_kulcsszavak = [
                 "kizárólag alkalmazotti",
                 "nem szeretnék",
@@ -616,11 +714,11 @@ def process_form_evaluations():
             elif any(k in vallalkozo_valasz for k in kizaro_kulcsszavak):
                 is_rejected = True
             elif vallalkozo_valasz.strip() in ["nem", "nem."]:
-                # Csak akkor utasítjuk el a puszta "nem" miatt, ha tényleg csak annyit írt, hogy "nem"
                 is_rejected = True
             else:
-                # Minden más esetben (ha pl. kifejtette) inkább fogadjuk el, hogy ne vesszen el jó jelölt
                 is_rejected = False
+
+            if is_rejected:
                 subject = "Tájékoztatás jelentkezésről – Alfa VIG (Győr)"
                 html_body = get_elutasito_email(nev)
                 uj_sheet_statusz = "Elutasítva (Kizárólag alkalmazotti)"
@@ -658,8 +756,21 @@ def process_form_evaluations():
 
                     if existing_lead:
                         cursor.execute(
-                            "UPDATE leads SET status = %s, notes = %s WHERE id = %s",
-                            (uj_crm_statusz, auto_notes, existing_lead["id"]),
+                            """
+                            UPDATE leads 
+                            SET status = %s, 
+                                notes = CASE 
+                                    WHEN COALESCE(notes, '') = '' THEN %s 
+                                    ELSE %s 
+                                END 
+                            WHERE id = %s
+                            """,
+                            (
+                                uj_crm_statusz,
+                                auto_notes,
+                                auto_notes,
+                                existing_lead["id"],
+                            ),
                         )
                     else:
                         cursor.execute(
@@ -797,17 +908,45 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
 
     conn = get_db_connection()
 
+    # SZEREPKÖR-ALAPÚ ÉRTESÍTŐ SÁV (Csak Igazgató/Asszisztens látja a központit, Manager a sajátját, Tanácsadó semmit)
     if not is_archive:
         cursor = conn.cursor()
-        cursor.execute("SELECT COUNT(*) AS cnt FROM leads WHERE status = 'Új'")
-        unassigned_new_count = cursor.fetchone()["cnt"]
-        if unassigned_new_count > 0:
-            st.markdown(
-                f'<div class="new-lead-card">🎉 ÚJ LEAD GENERÁLÓDOTT! Jelenleg'
-                f" <strong>{unassigned_new_count} db</strong> még kiosztatlan új"
-                " lead várakozik a rendszerben!</div>",
-                unsafe_allow_html=True,
+        is_director_or_assistant = current_user["role"] == "Igazgató" or (
+            current_user["role"] == "Asszisztens"
+            and "Összes lead" in active_role_view
+        )
+
+        if is_director_or_assistant:
+            cursor.execute(
+                "SELECT COUNT(*) AS cnt FROM leads WHERE status = 'Új'"
             )
+            unassigned_new_count = cursor.fetchone()["cnt"]
+            if unassigned_new_count > 0:
+                st.markdown(
+                    f'<div class="new-lead-card">🎉 ÚJ LEAD GENERÁLÓDOTT! Jelenleg'
+                    f" <strong>{unassigned_new_count} db</strong> még kiosztatlan új"
+                    " lead várakozik a rendszerben!</div>",
+                    unsafe_allow_html=True,
+                )
+        elif current_user["role"] == "Manager":
+            cursor.execute(
+                """
+                SELECT COUNT(*) AS cnt FROM leads 
+                WHERE assigned_manager_id = %s 
+                  AND assigned_advisor_id IS NULL 
+                  AND status NOT IN ('Sikeres kötés', 'Lezárt')
+                """,
+                (current_user["id"],),
+            )
+            mgr_unassigned_count = cursor.fetchone()["cnt"]
+            if mgr_unassigned_count > 0:
+                st.markdown(
+                    f'<div class="new-lead-card">📋 CSOPORTOS LEAD! Jelenleg'
+                    f" <strong>{mgr_unassigned_count} db</strong> csoporton belül"
+                    " kiosztásra váró lead található nálad!</div>",
+                    unsafe_allow_html=True,
+                )
+        # A Tanácsadó szerepkörre nincs értesítő sáv, így semmilyen központi darabszám nem jelenik meg neki.
 
     if current_user["role"] == "Igazgató" or (
         current_user["role"] == "Asszisztens"
@@ -1072,7 +1211,12 @@ if menu in ["Saját Leadek / Dashboard", "🗄️ Archívum (Lezárt leadek)"]:
                         END 
                     WHERE id = %s
                     """,
-                    (new_status, new_note.strip(), new_note.strip(), selected_lead_id),
+                    (
+                        new_status,
+                        new_note.strip(),
+                        new_note.strip(),
+                        selected_lead_id,
+                    ),
                 )
             else:
                 cursor.execute(
@@ -1632,12 +1776,23 @@ elif menu == "🚀 Kampány E-mailek Kiküldése":
                 elif not selected_lead_ids:
                     st.warning("Nincs kiválasztva egyetlen címzett sem!")
                 else:
-                    with st.spinner("Levelek kiküldése folyamatban..."):
+                    with st.spinner("Levelek ellenőrzése és kiküldése folyamatban..."):
                         sent_count = 0
+                        skipped_count = 0
                         for lid in selected_lead_ids:
                             lead = next(l for l in all_leads if l["id"] == lid)
-                            email_to = lead["email"]
+                            raw_email_to = lead["email"]
                             nev = lead["client_name"]
+
+                            is_valid, email_to, val_reason = (
+                                validate_email_address(raw_email_to)
+                            )
+                            if not is_valid:
+                                skipped_count += 1
+                                st.warning(
+                                    f"⛔ Kihagyva ({nev} - '{raw_email_to}'): {val_reason}"
+                                )
+                                continue
 
                             formatted_body = message_body.replace("\n", "<br>")
 
@@ -1677,10 +1832,12 @@ elif menu == "🚀 Kampány E-mailek Kiküldése":
                                     f"Hiba a levél küldésekor ({email_to}): {e}"
                                 )
 
-                        st.balloons()
+                        if sent_count > 0:
+                            st.balloons()
                         st.success(
-                            f"Gratulálok! {sent_count} db személyre szabott, HTML"
-                            " formátumú e-mail sikeresen kiküldve!"
+                            f"Folyamat kész! {sent_count} db e-mail sikeresen"
+                            f" kiküldve, {skipped_count} db hibás cím"
+                            " kiszűrve."
                         )
 
 elif menu == "🗑️ Nyers Leadek Törlése":
@@ -1744,19 +1901,19 @@ elif menu == "Új Lead Feltöltés":
         source_type = st.selectbox(
             "Forrás típusa:",
             [
+                "Egyedi Feladat / Lead",
                 "Promobox Kampány",
                 "Vállalkozói Felmérés",
                 "Ügyfélklub",
                 "Évfordulós Felülvizsgálat",
                 "Személyes Ajánlás",
-                "Egyéb (Egyedi forrás megadása)",
             ],
         )
 
-        custom_source = st.text_input(
-            "Egyedi forrás megnevezése (ha az 'Egyéb' opciót választottad):",
+        lead_subject = st.text_input(
+            "Tárgy / Feladat megnevezése (opcionális):",
             placeholder=(
-                "pl. Szeptemberi Networking Est, Facebook hirdetés stb."
+                "pl. Flotta biztosítás, Szeptemberi Networking Est, Céges vagyon stb."
             ),
         )
 
@@ -1770,13 +1927,23 @@ elif menu == "Új Lead Feltöltés":
         submitted = st.form_submit_button("Lead Rögzítése", type="primary")
 
         if submitted and client_name:
-            if (
-                source_type == "Egyéb (Egyedi forrás megadása)"
-                and custom_source.strip()
-            ):
-                final_source = custom_source.strip()
-            else:
-                final_source = source_type
+            clean_email = email.strip()
+            if clean_email:
+                is_valid, clean_email, val_reason = validate_email_address(
+                    clean_email
+                )
+                if not is_valid:
+                    st.error(
+                        f"⛔ Érvénytelen e-mail cím ('{email}'): {val_reason}. Kérlek, javítsd rögzítés előtt!"
+                    )
+                    st.stop()
+
+            note_parts = []
+            if lead_subject.strip():
+                note_parts.append(f"Tárgy: {lead_subject.strip()}")
+            if manual_note.strip():
+                note_parts.append(manual_note.strip())
+            final_note = " | ".join(note_parts)
 
             conn = get_db_connection()
             cursor = conn.cursor()
@@ -1788,17 +1955,17 @@ elif menu == "Új Lead Feltöltés":
                 (
                     client_name,
                     phone,
-                    email,
+                    clean_email,
                     address,
-                    final_source,
-                    manual_note.strip(),
+                    source_type,
+                    final_note,
                 ),
             )
             conn.commit()
             conn.close()
             st.cache_data.clear()
             st.success(
-                f"Új lead sikeresen rögzítve! (Forrás: {final_source})"
+                f"Új lead sikeresen rögzítve! (Forrás: {source_type})"
             )
 
 elif menu == "📥 Toborzási Form Kiértékelés":
