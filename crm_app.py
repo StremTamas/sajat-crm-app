@@ -38,6 +38,12 @@ st.markdown(
     }
     section[data-testid="stSidebar"] {
         background-color: #1e293b !important;
+        min-width: 290px !important;
+        max-width: 290px !important;
+    }
+    section[data-testid="stSidebar"] > div:first-child {
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
     }
     section[data-testid="stSidebar"] * {
         color: #ffffff !important;
