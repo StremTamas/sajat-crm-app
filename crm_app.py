@@ -85,7 +85,7 @@ SENDER_NAME = "Insurance Arrabona"
 SENDER_PASSWORD = "aqzs okrl jewl ypdw"
 
 # --- CRM ÉS E-MAIL KÉPEK LINKEI ---
-CRM_LOGO_PATH = "assets/arrabona_logo.png"  # Ha feltöltöd a GitHub repóba az assets mappába
+CRM_LOGO_PATH = "arrabona_logo.png"  # Ha feltöltöd a GitHub repóba az assets mappába
 CRM_LOGO_URL = ""  # Vagy ide illeszthetsz egy publikus kép URL-t
 LOGO_URL = "https://lh3.googleusercontent.com/d/IDE_JON_A_LOGO_ID"
 PORTRAIT_URL = "https://lh3.googleusercontent.com/d/IDE_JON_AZ_ARCKEP_ID"
