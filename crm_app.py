@@ -8,6 +8,7 @@ import re
 import smtplib
 import socket
 import time
+import base64
 
 from google.oauth2.service_account import Credentials
 import gspread
@@ -37,7 +38,7 @@ st.markdown(
         background-color: #f8f9fa;
     }
     section[data-testid="stSidebar"] {
-        background-color: #1e293b !important;
+        background-color: #0f172a !important;
         min-width: 290px !important;
         max-width: 290px !important;
     }
@@ -817,18 +818,43 @@ def process_form_evaluations():
 # ==========================================
 # 4. BEJELENTKEZÉS ÉS OLDALSÁV
 # ==========================================
-if "user" not in st.session_state:
-    st.session_state["user"] = None
-
 if not st.session_state["user"]:
+    logo_html = ""
     if os.path.exists(CRM_LOGO_PATH):
-        st.image(CRM_LOGO_PATH, width=180)
+        with open(CRM_LOGO_PATH, "rb") as img_f:
+            b64_logo = base64.b64encode(img_f.read()).decode()
+        logo_html = f'<img src="data:image/png;base64,{b64_logo}" style="width: 360px; max-width: 90%; margin-bottom: 10px;">'
     elif CRM_LOGO_URL:
-        st.image(CRM_LOGO_URL, width=180)
+        logo_html = f'<img src="{CRM_LOGO_URL}" style="width: 360px; max-width: 90%; margin-bottom: 10px;">'
 
-    st.title("💼 Alfa Arrabona CRM – Bejelentkezés")
-    col1, col2 = st.columns([1, 2])
-    with col1:
+    st.markdown(
+        f"""
+        <style>
+        .stApp {{
+            background-color: #0f172a !important;
+        }}
+        header[data-testid="stHeader"] {{
+            background-color: transparent !important;
+        }}
+        div[data-testid="stForm"] {{
+            background-color: #ffffff !important;
+            padding: 30px !important;
+            border-radius: 14px !important;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.4) !important;
+        }}
+        </style>
+        <div style="text-align: center; padding-top: 10px; padding-bottom: 15px;">
+            {logo_html}
+            <h3 style="color: #f8fafc; font-weight: 500; margin-top: 8px; letter-spacing: 0.5px;">
+                Alfa Arrabona CRM – Belépés
+            </h3>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    _, col_center, _ = st.columns([1.2, 1.6, 1.2])
+    with col_center:
         with st.form("login_form"):
             username = st.text_input("Felhasználónév (E-mail)")
             password = st.text_input("Jelszó", type="password")
