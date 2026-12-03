@@ -30,8 +30,16 @@ except ImportError:
 st.set_page_config(
     page_title="Alfa Arrabona CRM", page_icon="💼", layout="wide"
 )
+st.set_page_config(
+    page_title="Alfa Arrabona CRM",
+    page_icon="💼",
+    layout="wide",
+    initial_sidebar_state="auto",
+)
 
 st.markdown(
+    """
+    st.markdown(
     """
     <style>
     .stApp {
@@ -39,12 +47,16 @@ st.markdown(
     }
     section[data-testid="stSidebar"] {
         background-color: #0f172a !important;
-        min-width: 290px !important;
-        max-width: 290px !important;
     }
-    section[data-testid="stSidebar"] > div:first-child {
-        padding-left: 1rem !important;
-        padding-right: 1rem !important;
+    @media (min-width: 768px) {
+        section[data-testid="stSidebar"][aria-expanded="true"] {
+            min-width: 290px !important;
+            max-width: 290px !important;
+        }
+        section[data-testid="stSidebar"] > div:first-child {
+            padding-left: 1rem !important;
+            padding-right: 1rem !important;
+        }
     }
     section[data-testid="stSidebar"] * {
         color: #ffffff !important;
