@@ -39,8 +39,6 @@ st.set_page_config(
 
 st.markdown(
     """
-    st.markdown(
-    """
     <style>
     .stApp {
         background-color: #f8f9fa;
@@ -93,7 +91,7 @@ st.markdown(
         color: #900000;
     }
     </style>
-""",
+    """,
     unsafe_allow_html=True,
 )
 
