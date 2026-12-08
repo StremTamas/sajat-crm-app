@@ -295,6 +295,11 @@ init_db()
 # ==========================================
 SHEET_SOURCES = [
     {
+        "name": "Kivitelezői felelősség-biztosítás felülvizsgálat",
+        "id": "16fqyYxBvgG74a1HNrhX6aIaKHF2xDjc4AhzeQgPWGRQ",
+        "cooldown_days": 30,
+    },
+    {
         "name": "Vállalkozói Felmérés Válaszok",
         "id": "1BGe4tQCN-KRIXaONivmqflyrQtXiJ4ozGr4L9LgOPZs",
         "cooldown_days": 30,
@@ -311,6 +316,14 @@ SHEET_SOURCES = [
         "id": "1l3_asDDKdePuZjoFBBV7hiG4EzpBHKy3Rc467yt2uTc",
         "cooldown_days": 30,
     },
+    {
+        "name": "Promobox ügyfelek",
+        "id": "1lvg5SahZ5r9BONF443ZEHj3SIWmxjiNZhbPSU5yj84w",
+        "condition_col": "konzultáció_kér",
+        "condition_val": "igen",
+        "cooldown_days": 30,
+    },
+]
     {
         "name": "Promobox ügyfelek",
         "id": "1lvg5SahZ5r9BONF443ZEHj3SIWmxjiNZhbPSU5yj84w",
