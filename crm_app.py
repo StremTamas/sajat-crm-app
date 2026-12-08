@@ -28,9 +28,6 @@ except ImportError:
 # 1. OLDAL BEÁLLÍTÁSAI ÉS STÍLUS
 # ==========================================
 st.set_page_config(
-    page_title="Alfa Arrabona CRM", page_icon="💼", layout="wide"
-)
-st.set_page_config(
     page_title="Alfa Arrabona CRM",
     page_icon="💼",
     layout="wide",
@@ -324,14 +321,6 @@ SHEET_SOURCES = [
         "cooldown_days": 30,
     },
 ]
-    {
-        "name": "Promobox ügyfelek",
-        "id": "1lvg5SahZ5r9BONF443ZEHj3SIWmxjiNZhbPSU5yj84w",
-        "condition_col": "konzultáció_kér",
-        "condition_val": "igen",
-        "cooldown_days": 30,
-    },
-]
 
 
 def get_gspread_client():
@@ -405,6 +394,7 @@ def sync_google_sheets_to_crm():
                                 continue
 
                         nev = ""
+                        kapcsolattarto = ""
                         email = ""
                         phone = ""
                         feldolgozva = ""
@@ -417,12 +407,13 @@ def sync_google_sheets_to_crm():
                                 "telefon" in k or "tel" in k or "mobil" in k
                             ):
                                 phone = v
+                            elif not kapcsolattarto and "kapcsolattartó" in k:
+                                kapcsolattarto = v
                             elif not nev and (
                                 "cégnév" in k
                                 or "név" in k
                                 or "nev" in k
                                 or "cég" in k
-                                or "kapcsolattartó" in k
                                 or "ügyfél_neve" in k
                             ):
                                 nev = v
@@ -438,11 +429,17 @@ def sync_google_sheets_to_crm():
                         ]:
                             continue
 
-                        if not email and not nev and not phone:
+                        if not email and not nev and not phone and not kapcsolattarto:
                             continue
 
-                        if not nev and email:
-                            nev = email.split("@")[0].capitalize()
+                        if not nev:
+                            if kapcsolattarto:
+                                nev = kapcsolattarto
+                            elif email:
+                                nev = email.split("@")[0].capitalize()
+
+                        if not kapcsolattarto:
+                            kapcsolattarto = nev
 
                         for k, v in r.items():
                             if v and not any(
@@ -451,13 +448,16 @@ def sync_google_sheets_to_crm():
                                     "időbélyeg",
                                     "timestamp",
                                     "feldolgozva",
+                                    "crm_statusz",
                                     "e-mail",
                                     "email",
                                     "telefonszám",
                                     "tel",
+                                    "cégnév",
+                                    "kapcsolattartó",
                                 ]
                             ):
-                                extracted_info.append(f"{v}")
+                                extracted_info.append(f"{k.capitalize()}: {v}")
 
                         auto_notes = (
                             " | ".join(extracted_info)
@@ -465,17 +465,31 @@ def sync_google_sheets_to_crm():
                             else "Beérkezett kitöltés"
                         )
 
-                        cursor.execute(
-                            f"""
-                            SELECT id FROM leads 
-                            WHERE email = %s 
-                              AND source = %s 
-                              AND status NOT IN ('Lezárt', 'Sikertelen', 'Terminált')
-                              AND created_at >= NOW() - INTERVAL '{cooldown} days'
-                            """,
-                            (email, src["name"]),
-                        )
-                        existing = cursor.fetchone()
+                        existing = None
+                        if email:
+                            cursor.execute(
+                                f"""
+                                SELECT id FROM leads 
+                                WHERE email = %s 
+                                  AND source = %s 
+                                  AND status NOT IN ('Lezárt', 'Sikertelen', 'Terminált')
+                                  AND created_at >= NOW() - INTERVAL '{cooldown} days'
+                                """,
+                                (email, src["name"]),
+                            )
+                            existing = cursor.fetchone()
+                        elif phone:
+                            cursor.execute(
+                                f"""
+                                SELECT id FROM leads 
+                                WHERE phone = %s 
+                                  AND source = %s 
+                                  AND status NOT IN ('Lezárt', 'Sikertelen', 'Terminált')
+                                  AND created_at >= NOW() - INTERVAL '{cooldown} days'
+                                """,
+                                (phone, src["name"]),
+                            )
+                            existing = cursor.fetchone()
 
                         if not existing:
                             cursor.execute(
@@ -487,7 +501,7 @@ def sync_google_sheets_to_crm():
                                     nev,
                                     phone,
                                     email,
-                                    nev,
+                                    kapcsolattarto,
                                     src["name"],
                                     auto_notes,
                                 ),
@@ -2009,6 +2023,7 @@ elif menu == "Új Lead Feltöltés":
             "Forrás típusa:",
             [
                 "Egyedi Feladat / Lead",
+                "Kivitelezői felelősség-biztosítás felülvizsgálat",
                 "Promobox Kampány",
                 "Vállalkozói Felmérés",
                 "Ügyfélklub",
