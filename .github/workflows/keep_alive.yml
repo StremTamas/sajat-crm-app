@@ -2,14 +2,44 @@ name: Keep Streamlit CRM Awake
 
 on:
   schedule:
-    # Minden 15. percben lefut (0-24 órában)
-    - cron: '*/15 * * * *'
+    # 4 óránként fut (UTC idő szerint)
+    - cron: '0 */4 * * *'
   workflow_dispatch:
 
 jobs:
-  ping:
+  wake-up:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Streamlit App
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Playwright
         run: |
-          curl -I -s -L "https://strem-crm.streamlit.app" || true
+          pip install playwright
+          playwright install chromium
+
+      - name: Open CRM and wake if sleeping
+        run: |
+          python -c "
+          from playwright.sync_api import sync_playwright
+
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              page = browser.new_page()
+              page.goto('https://strem-crm.streamlit.app', timeout=60000)
+              page.wait_for_timeout(10000)
+
+              # Ha alszik az app, megnyomja az ébresztő gombot
+              wake_button = page.locator('button:has-text(\"Yes, get this app back up!\")')
+              if wake_button.is_visible():
+                  print('App alszik -> ébresztés...')
+                  wake_button.click()
+                  page.wait_for_timeout(30000)
+                  print('Ébresztés elindítva.')
+              else:
+                  print('Az app ébren van.')
+
+              browser.close()
+          "
